@@ -462,10 +462,7 @@ export class DatabaseTaskStore implements TaskStore {
   }): Promise<void> {
     const { taskId, status, eventBody } = options;
 
-    let oldStatus: TaskStatus;
-    if (['failed', 'completed', 'cancelled'].includes(status)) {
-      oldStatus = 'processing';
-    } else {
+    if (!['failed', 'completed', 'cancelled'].includes(status)) {
       throw new Error(
         `Invalid status update of run '${taskId}' to status '${status}'`,
       );
@@ -531,16 +528,21 @@ export class DatabaseTaskStore implements TaskStore {
       if (!task) {
         throw new Error(`No task with taskId ${taskId} found`);
       }
-      if (task.status !== oldStatus) {
+
+      // Allow completion from 'processing' or 'waiting' status
+      const allowedSourceStatuses: TaskStatus[] = ['processing', 'waiting'];
+      if (!allowedSourceStatuses.includes(task.status as TaskStatus)) {
         throw new ConflictError(
           `Refusing to update status of run '${taskId}' to status '${status}' ` +
-            `as it is currently '${task.status}', expected '${oldStatus}'`,
+            `as it is currently '${
+              task.status
+            }', expected one of: ${allowedSourceStatuses.join(', ')}`,
         );
       }
 
       await updateTask({
         id: taskId,
-        status: oldStatus,
+        status: task.status as TaskStatus,
       });
     });
   }
@@ -693,6 +695,50 @@ export class DatabaseTaskStore implements TaskStore {
           workspace,
         });
     }
+  }
+
+  async suspendTask(options: {
+    taskId: string;
+    eventBody: JsonObject;
+  }): Promise<void> {
+    const { taskId, eventBody } = options;
+
+    await this.db.transaction(async tx => {
+      const [task] = await tx<RawDbTaskRow>('tasks')
+        .where({ id: taskId, status: 'processing' })
+        .limit(1)
+        .select();
+
+      if (!task) {
+        throw new ConflictError(
+          `Cannot suspend task '${taskId}': task is not in 'processing' status`,
+        );
+      }
+
+      await tx<RawDbTaskRow>('tasks')
+        .where({ id: taskId, status: 'processing' })
+        .update({
+          status: 'waiting',
+        });
+
+      await tx<RawDbTaskEventRow>('task_events').insert({
+        task_id: taskId,
+        event_type: 'log',
+        body: JSON.stringify(eventBody),
+      });
+
+      this.events?.publish({
+        topic: 'scaffolder.task',
+        eventPayload: {
+          id: taskId,
+          status: 'waiting',
+          lastHeartbeatAt: task.last_heartbeat_at,
+          createdAt: task.created_at,
+          createdBy: task.created_by,
+          state: this.getState(task),
+        },
+      });
+    });
   }
 
   async cancelTask(

@@ -221,12 +221,16 @@ export class TaskWorker {
         );
       }
 
-      const { output } = await this.options.runners.workflowRunner.execute(
-        task,
-      );
+      const { output, suspended } =
+        await this.options.runners.workflowRunner.execute(task);
 
-      await task.complete('completed', { output });
-      await auditorEvent?.success();
+      if (suspended) {
+        await (task as any).suspend?.({ output });
+        await auditorEvent?.success();
+      } else {
+        await task.complete('completed', { output });
+        await auditorEvent?.success();
+      }
     } catch (error) {
       const err = toError(error);
       await auditorEvent?.fail({

@@ -857,6 +857,136 @@ export async function createRouter(
         throw err;
       }
     });
+  (router as express.Router).post(
+    '/v2/tasks/:taskId/resume',
+    async (req, res) => {
+      const { taskId } = req.params;
+
+      const auditorEvent = await auditor?.createEvent({
+        eventId: 'task',
+        severityLevel: 'medium',
+        request: req,
+        meta: {
+          actionType: 'resume',
+          taskId: taskId,
+        },
+      });
+
+      try {
+        const credentials = await httpAuth.credentials(req);
+        const task = await taskBroker.get(taskId);
+
+        // Verify the task is in 'waiting' status
+        if (task.status !== 'waiting') {
+          throw new InputError(
+            `Cannot resume task '${taskId}': task is not in 'waiting' status (current: '${task.status}')`,
+          );
+        }
+
+        // Requires both read and create permissions (similar to retry)
+        await checkPermission({
+          credentials,
+          permissions: [taskCreatePermission],
+          permissionService: permissions,
+        });
+
+        await checkTaskPermission({
+          credentials,
+          permissions: [taskReadPermission],
+          permissionService: permissions,
+          task: task,
+          isTaskAuthorized,
+        });
+
+        const userEntityRef = auth.isPrincipal(credentials, 'user')
+          ? credentials.principal.userEntityRef
+          : undefined;
+
+        const body = req.body as {
+          resumedBy?: string;
+          payload?: { approved?: boolean; comment?: string };
+          secrets?: Record<string, string>;
+        };
+
+        const resolvedBy = userEntityRef ?? body.resumedBy ?? 'unknown';
+        const payload = body.payload ?? {};
+        const comment = payload.comment ?? '';
+        const approved = payload.approved !== false;
+
+        if (!approved) {
+          // Rejection: emit a log with the comment and fail the task
+          const rejectMessage = comment
+            ? `Task rejected by ${resolvedBy}: ${comment}`
+            : `Task rejected by ${resolvedBy}`;
+
+          logger.info(rejectMessage);
+
+          await (taskBroker as any).reject?.(taskId, rejectMessage);
+
+          await auditorEvent?.success();
+          res.status(200).json({ rejected: true, rejectedBy: resolvedBy });
+          return;
+        }
+
+        // Approval path
+        const approvalData = {
+          approvedBy: resolvedBy,
+          approvedAt: new Date().toISOString(),
+          payload,
+        };
+
+        // Find the checkpoint key for the waiting step's approval checkpoint
+        // and update it with the approval data so it's available on resume
+        const existingState = task.state ?? {};
+        const checkpoints = (existingState as any).checkpoints ?? {};
+
+        // Find the approval checkpoint key (pattern: v1.task.checkpoint.<stepId>.approval)
+        const approvalCheckpointKey = Object.keys(checkpoints).find(
+          key =>
+            key.endsWith('.approval') &&
+            checkpoints[key]?.status === 'success' &&
+            checkpoints[key]?.value === null,
+        );
+
+        if (approvalCheckpointKey) {
+          checkpoints[approvalCheckpointKey] = {
+            status: 'success',
+            value: approvalData,
+          };
+        }
+
+        // Save state with approval data, then retry to re-queue the task
+        const { token } = await auth.getPluginRequestToken({
+          onBehalfOf: credentials,
+          targetPluginId: 'catalog',
+        });
+
+        const secrets: InternalTaskSecrets = {
+          ...(body.secrets ?? {}),
+          backstageToken: token,
+          __initiatorCredentials: JSON.stringify({
+            ...credentials,
+            token: (credentials as any).token,
+          }),
+        };
+
+        const approveMessage = comment
+          ? `Task approved by ${resolvedBy}: ${comment}`
+          : `Task approved by ${resolvedBy}`;
+
+        logger.info(approveMessage);
+
+        await taskBroker.retry?.({ secrets, taskId });
+
+        await auditorEvent?.success();
+
+        res.status(200).json({ resumed: true, resumedBy: resolvedBy });
+      } catch (err) {
+        await auditorEvent?.fail({ error: err });
+        throw err;
+      }
+    },
+  );
   (router as express.Router).get(
     '/v2/tasks/:taskId/eventstream',
     async (req, res) => {

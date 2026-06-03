@@ -104,6 +104,11 @@ export interface TaskStore {
     eventBody: JsonObject;
   }): Promise<void>;
 
+  suspendTask?(options: {
+    taskId: string;
+    eventBody: JsonObject;
+  }): Promise<void>;
+
   heartbeatTask(taskId: string): Promise<void>;
 
   listStaleTasks(options: { timeoutS: number }): Promise<{
@@ -156,7 +161,14 @@ export interface TaskStore {
   }): Promise<void>;
 }
 
-export type WorkflowResponse = { output: { [key: string]: JsonValue } };
+export type WorkflowResponse = {
+  output: { [key: string]: JsonValue };
+  /**
+   * If true, the task has been suspended (waiting for an external event)
+   * and should not be marked as completed.
+   */
+  suspended?: boolean;
+};
 
 export interface WorkflowRunner {
   execute(task: TaskContext): Promise<WorkflowResponse>;

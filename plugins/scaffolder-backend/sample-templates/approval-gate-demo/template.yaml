@@ -1,0 +1,56 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: approval-gate-demo
+  title: Approval Gate Demo
+  description: Demonstrates gated workflows with an approval step that pauses execution
+spec:
+  owner: group:default/guests
+  type: service
+
+  parameters:
+    - title: Service Details
+      properties:
+        name:
+          type: string
+          title: Service Name
+          description: The name of the service to create
+        description:
+          type: string
+          title: Description
+          description: A short description of the service
+
+  steps:
+    - id: log-start
+      name: Log Start
+      action: debug:log
+      input:
+        message: 'Starting workflow for service: ${{ parameters.name }}'
+
+    - id: approval-gate
+      name: Wait for Approval
+      action: scaffolder:wait:approval
+      input:
+        approvers:
+          - group:default/guests
+        message: 'Please approve the creation of service "${{ parameters.name }}": ${{ parameters.description }}'
+        timeoutDays: 7
+
+    - id: log-approved
+      name: Log Approved
+      action: debug:log
+      input:
+        message: 'Approval received! Approved by: ${{ steps["approval-gate"].output.approvedBy }}. Continuing workflow...'
+
+    - id: log-complete
+      name: Log Complete
+      action: debug:log
+      input:
+        message: 'Workflow complete for service: ${{ parameters.name }}'
+
+  output:
+    text:
+      - title: Approval Info
+        content: |
+          Service "${{ parameters.name }}" was approved by ${{ steps["approval-gate"].output.approvedBy }}
+          at ${{ steps["approval-gate"].output.approvedAt }}.

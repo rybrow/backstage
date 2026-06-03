@@ -26,6 +26,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import Box from '@material-ui/core/Box';
 import Button from '@material-ui/core/Button';
 import Paper from '@material-ui/core/Paper';
+import TextField from '@material-ui/core/TextField';
 import { makeStyles } from '@material-ui/core/styles';
 import {
   scaffolderApiRef,
@@ -517,6 +518,52 @@ function OngoingTaskContent(props: {
     },
   );
 
+  // Detect if a step is currently waiting for approval
+  const isWaitingForApproval = useMemo(
+    () => steps.some(step => step.status === 'waiting'),
+    [steps],
+  );
+
+  // Extract the approval message from the waiting step's logs
+  const approvalMessage = useMemo(() => {
+    const waitingStep = steps.find(step => step.status === 'waiting');
+    if (!waitingStep) return undefined;
+    const logs = taskStream.stepLogs[waitingStep.id] ?? [];
+    // The action logs "Approval message: <message>" — find that line
+    const messageLine = logs.find(log => log.includes('Approval message:'));
+    if (messageLine) {
+      const match = messageLine.match(/Approval message:\s*(.+)$/);
+      return match?.[1]?.trim();
+    }
+    return undefined;
+  }, [steps, taskStream.stepLogs]);
+
+  const [approvalComment, setApprovalComment] = useState('');
+
+  const [{ status: approveStatus }, { execute: triggerApprove }] = useAsync(
+    async () => {
+      if (taskId) {
+        analytics.captureEvent('approved', 'Task has been approved');
+        await scaffolderApi.resumeTask?.(taskId, {
+          resumedBy: undefined,
+          payload: { approved: true, comment: approvalComment },
+        });
+      }
+    },
+  );
+
+  const [{ status: rejectStatus }, { execute: triggerReject }] = useAsync(
+    async () => {
+      if (taskId) {
+        analytics.captureEvent('rejected', 'Task has been rejected');
+        await scaffolderApi.resumeTask?.(taskId, {
+          resumedBy: undefined,
+          payload: { approved: false, comment: approvalComment },
+        });
+      }
+    },
+  );
+
   const Outputs = props.TemplateOutputsComponent ?? DefaultTemplateOutputs;
 
   const cancelEnabled = !(taskStream.cancelled || taskStream.completed);
@@ -543,6 +590,64 @@ function OngoingTaskContent(props: {
       </Box>
 
       <Outputs output={taskStream.output} />
+
+      {isWaitingForApproval ? (
+        <Box paddingBottom={2}>
+          <Paper>
+            <Box padding={2}>
+              <Box marginBottom={1}>
+                <strong>Approval Required</strong>
+                <Box component="span" marginLeft={1} color="text.secondary">
+                  {approvalMessage ||
+                    'This task is waiting for approval to continue.'}
+                </Box>
+              </Box>
+              <Box
+                display="flex"
+                alignItems="flex-end"
+                justifyContent="space-between"
+              >
+                <Box flex={1} marginRight={2}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    variant="outlined"
+                    label="Comment"
+                    placeholder="Add a comment (optional)"
+                    value={approvalComment}
+                    onChange={e => setApprovalComment(e.target.value)}
+                    disabled={
+                      approveStatus !== 'not-executed' ||
+                      rejectStatus !== 'not-executed'
+                    }
+                  />
+                </Box>
+                <Box>
+                  <Button
+                    variant="outlined"
+                    color="secondary"
+                    onClick={triggerReject}
+                    disabled={rejectStatus !== 'not-executed'}
+                    data-testid="reject-button"
+                    style={{ marginRight: 8 }}
+                  >
+                    Reject
+                  </Button>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    onClick={triggerApprove}
+                    disabled={approveStatus !== 'not-executed'}
+                    data-testid="approve-button"
+                  >
+                    Approve
+                  </Button>
+                </Box>
+              </Box>
+            </Box>
+          </Paper>
+        </Box>
+      ) : null}
 
       {buttonBarVisible ? (
         <Box paddingBottom={2}>

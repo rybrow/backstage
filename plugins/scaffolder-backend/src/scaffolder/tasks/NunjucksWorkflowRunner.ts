@@ -701,7 +701,27 @@ export class NunjucksWorkflowRunner implements WorkflowRunner {
       let firstError: Error | undefined;
       const allErrors: Array<{ step: TaskStep; error: Error }> = [];
 
+      let suspended = false;
+
+      // Load previous task state to check for already-completed steps (for resume after suspension)
+      const prevTaskState = await task.getTaskState?.();
+      const prevCheckpoints = (prevTaskState?.state as any)?.checkpoints ?? {};
+
       for (const step of task.spec.steps) {
+        // Check if this step was already completed in a previous run (gated workflow resume)
+        const stepCompletionKey = `v1.task.step-complete.${step.id}`;
+        const prevStepCompletion = prevCheckpoints[stepCompletionKey];
+        if (prevStepCompletion?.status === 'success') {
+          // Restore step output from checkpoint
+          const restoredOutput = prevStepCompletion.value?.output ?? {};
+          context.steps[step.id] = { output: restoredOutput };
+          await task.emitLog(
+            `Skipping step ${step.id} (already completed in previous run)`,
+            { stepId: step.id, status: 'completed' },
+          );
+          continue;
+        }
+
         // If a previous step failed, only run steps whose `if` condition
         // invokes a status check global (${{ always() }} or ${{ failure() }})
         if (taskState.failed) {
@@ -736,6 +756,23 @@ export class NunjucksWorkflowRunner implements WorkflowRunner {
             workspacePath,
             decision,
           );
+
+          // Save step completion as a checkpoint (enables skip on resume after suspension)
+          await task.updateCheckpoint?.({
+            key: stepCompletionKey,
+            status: 'success',
+            value: { output: context.steps[step.id]?.output ?? {} },
+          });
+
+          // Check if this step requested task suspension (gated workflow)
+          if (context.steps[step.id]?.output?.__backstage_suspend) {
+            suspended = true;
+            await task.emitLog(
+              `Task suspended at step ${step.id} — waiting for external event`,
+              { stepId: step.id, status: 'waiting' },
+            );
+            break;
+          }
         } catch (err) {
           const error = err as Error;
           allErrors.push({ step, error });
@@ -779,6 +816,11 @@ export class NunjucksWorkflowRunner implements WorkflowRunner {
       }
       if (Array.isArray(output?.text)) {
         output.text = filterConditionalItems(output.text);
+      }
+
+      if (suspended) {
+        // Don't clean workspace — we'll need it on resume
+        return { output, suspended: true };
       }
 
       await taskTrack.markSuccessful();

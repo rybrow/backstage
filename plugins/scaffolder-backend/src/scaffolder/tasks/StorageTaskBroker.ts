@@ -199,6 +199,20 @@ export class TaskManager implements TaskContext {
     }
   }
 
+  async suspend(metadata?: JsonObject): Promise<void> {
+    await this.storage.suspendTask?.({
+      taskId: this.task.taskId,
+      eventBody: {
+        message: `Task suspended — waiting for external event`,
+        ...metadata,
+      },
+    });
+    this.isDone = true;
+    if (this.heartbeatTimeoutId) {
+      clearTimeout(this.heartbeatTimeoutId);
+    }
+  }
+
   private startTimeout() {
     this.heartbeatTimeoutId = setTimeout(async () => {
       try {
@@ -511,6 +525,33 @@ export class StorageTaskBroker implements TaskBroker {
         stepId: currentStepId,
         status: 'cancelled',
       },
+    });
+  }
+
+  async reject(taskId: string, message: string) {
+    const { events } = await this.storage.listEvents({ taskId });
+    const currentStepId =
+      events.length > 0
+        ? events
+            .filter(({ body }) => body?.stepId)
+            .reduce((prev, curr) => (prev.id > curr.id ? prev : curr)).body
+            .stepId
+        : undefined;
+
+    // Emit the rejection message as a log event for traceability
+    await this.storage.emitLogEvent({
+      taskId,
+      body: {
+        message,
+        ...(currentStepId && { stepId: currentStepId, status: 'failed' }),
+      },
+    });
+
+    // Fail the task directly (completeTask now supports waiting → failed)
+    await this.storage.completeTask({
+      taskId,
+      status: 'failed',
+      eventBody: { message },
     });
   }
 
