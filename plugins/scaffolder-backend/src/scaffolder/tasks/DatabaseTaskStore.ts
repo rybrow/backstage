@@ -695,6 +695,50 @@ export class DatabaseTaskStore implements TaskStore {
     }
   }
 
+  async suspendTask(options: {
+    taskId: string;
+    eventBody: JsonObject;
+  }): Promise<void> {
+    const { taskId, eventBody } = options;
+
+    await this.db.transaction(async tx => {
+      const [task] = await tx<RawDbTaskRow>('tasks')
+        .where({ id: taskId, status: 'processing' })
+        .limit(1)
+        .select();
+
+      if (!task) {
+        throw new ConflictError(
+          `Cannot suspend task '${taskId}': task is not in 'processing' status`,
+        );
+      }
+
+      await tx<RawDbTaskRow>('tasks')
+        .where({ id: taskId, status: 'processing' })
+        .update({
+          status: 'waiting',
+        });
+
+      await tx<RawDbTaskEventRow>('task_events').insert({
+        task_id: taskId,
+        event_type: 'log',
+        body: JSON.stringify(eventBody),
+      });
+
+      this.events?.publish({
+        topic: 'scaffolder.task',
+        eventPayload: {
+          id: taskId,
+          status: 'waiting',
+          lastHeartbeatAt: task.last_heartbeat_at,
+          createdAt: task.created_at,
+          createdBy: task.created_by,
+          state: this.getState(task),
+        },
+      });
+    });
+  }
+
   async cancelTask(
     options: TaskStoreEmitOptions<{ message: string } & JsonObject>,
   ): Promise<void> {

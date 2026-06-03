@@ -856,6 +856,104 @@ export async function createRouter(
         await auditorEvent?.fail({ error: err });
         throw err;
       }
+    })
+    .post('/v2/tasks/:taskId/resume', async (req, res) => {
+      const { taskId } = req.params;
+
+      const auditorEvent = await auditor?.createEvent({
+        eventId: 'task',
+        severityLevel: 'medium',
+        request: req,
+        meta: {
+          actionType: 'resume',
+          taskId: taskId,
+        },
+      });
+
+      try {
+        const credentials = await httpAuth.credentials(req);
+        const task = await taskBroker.get(taskId);
+
+        // Verify the task is in 'waiting' status
+        if (task.status !== 'waiting') {
+          throw new InputError(
+            `Cannot resume task '${taskId}': task is not in 'waiting' status (current: '${task.status}')`,
+          );
+        }
+
+        // Requires both read and create permissions (similar to retry)
+        await checkPermission({
+          credentials,
+          permissions: [taskCreatePermission],
+          permissionService: permissions,
+        });
+
+        await checkTaskPermission({
+          credentials,
+          permissions: [taskReadPermission],
+          permissionService: permissions,
+          task: task,
+          isTaskAuthorized,
+        });
+
+        const userEntityRef = auth.isPrincipal(credentials, 'user')
+          ? credentials.principal.userEntityRef
+          : undefined;
+
+        // Store the approval/resume data in task state so the action can read it on resume
+        const approvalData = {
+          approvedBy: userEntityRef ?? req.body.resumedBy ?? 'unknown',
+          approvedAt: new Date().toISOString(),
+          payload: req.body.payload ?? {},
+        };
+
+        // Find the checkpoint key for the waiting step's approval checkpoint
+        // and update it with the approval data so it's available on resume
+        const existingState = task.state ?? {};
+        const checkpoints = (existingState as any).checkpoints ?? {};
+
+        // Find the approval checkpoint key (pattern: v1.task.checkpoint.<stepId>.approval)
+        const approvalCheckpointKey = Object.keys(checkpoints).find(
+          key =>
+            key.endsWith('.approval') &&
+            checkpoints[key]?.status === 'success' &&
+            checkpoints[key]?.value === null,
+        );
+
+        if (approvalCheckpointKey) {
+          checkpoints[approvalCheckpointKey] = {
+            status: 'success',
+            value: approvalData,
+          };
+        }
+
+        // Save state with approval data, then retry to re-queue the task
+        const { token } = await auth.getPluginRequestToken({
+          onBehalfOf: credentials,
+          targetPluginId: 'catalog',
+        });
+
+        const secrets: InternalTaskSecrets = {
+          ...req.body.secrets,
+          backstageToken: token,
+          __initiatorCredentials: JSON.stringify({
+            ...credentials,
+            token: (credentials as any).token,
+          }),
+        };
+
+        await taskBroker.retry?.({ secrets, taskId });
+
+        await auditorEvent?.success();
+
+        logger.info(`Task ${taskId} resumed by ${approvalData.approvedBy}`);
+        res
+          .status(200)
+          .json({ status: 'resumed', resumedBy: approvalData.approvedBy });
+      } catch (err) {
+        await auditorEvent?.fail({ error: err });
+        throw err;
+      }
     });
   (router as express.Router).get(
     '/v2/tasks/:taskId/eventstream',

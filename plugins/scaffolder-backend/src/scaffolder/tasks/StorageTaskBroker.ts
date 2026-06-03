@@ -199,6 +199,20 @@ export class TaskManager implements TaskContext {
     }
   }
 
+  async suspend(metadata?: JsonObject): Promise<void> {
+    await this.storage.suspendTask?.({
+      taskId: this.task.taskId,
+      eventBody: {
+        message: `Task suspended — waiting for external event`,
+        ...metadata,
+      },
+    });
+    this.isDone = true;
+    if (this.heartbeatTimeoutId) {
+      clearTimeout(this.heartbeatTimeoutId);
+    }
+  }
+
   private startTimeout() {
     this.heartbeatTimeoutId = setTimeout(async () => {
       try {

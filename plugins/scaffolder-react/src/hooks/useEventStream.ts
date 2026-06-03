@@ -121,7 +121,9 @@ function reducer(draft: TaskStream, action: ReducerAction) {
             }
 
             if (
-              ['cancelled', 'completed', 'failed'].includes(currentStep.status)
+              ['cancelled', 'completed', 'failed', 'waiting'].includes(
+                currentStep.status,
+              )
             ) {
               currentStep.endedAt = entry.createdAt;
             }
