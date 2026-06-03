@@ -113,6 +113,16 @@ export interface ScaffolderApi {
   listTemplatingExtensions(
     options?: ScaffolderRequestOptions,
   ): Promise<ListTemplatingExtensionsResponse>;
+  resumeTask?(
+    taskId: string,
+    request?: {
+      resumedBy?: string;
+      payload?: Record<string, unknown>;
+    },
+    options?: ScaffolderRequestOptions,
+  ): Promise<{
+    status: string;
+  }>;
   retry(
     taskId: string,
     options?: ScaffolderRequestOptions,
@@ -204,6 +214,16 @@ export class ScaffolderClient implements ScaffolderApi {
   listTemplatingExtensions(
     options?: ScaffolderRequestOptions,
   ): Promise<ListTemplatingExtensionsResponse>;
+  resumeTask(
+    taskId: string,
+    request?: {
+      resumedBy?: string;
+      payload?: Record<string, unknown>;
+    },
+    options?: ScaffolderRequestOptions,
+  ): Promise<{
+    status: string;
+  }>;
   retry(
     taskId: string,
     options?: ScaffolderRequestOptions,
@@ -342,7 +362,8 @@ export type ScaffolderTaskStatus =
   | 'failed'
   | 'open'
   | 'processing'
-  | 'skipped';
+  | 'skipped'
+  | 'waiting';
 
 // @public
 export type ScaffolderUsageExample = {

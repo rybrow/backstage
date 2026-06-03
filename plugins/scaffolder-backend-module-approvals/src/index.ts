@@ -15,7 +15,7 @@
  */
 
 /**
- * The approvals module for @backstage/plugin-scaffolder-backend.
+ * The approvals module for the scaffolder backend plugin.
  *
  * Provides a `scaffolder:wait:approval` action that pauses scaffolder
  * workflows until an external approval is granted via the resume API.

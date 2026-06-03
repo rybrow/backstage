@@ -856,8 +856,10 @@ export async function createRouter(
         await auditorEvent?.fail({ error: err });
         throw err;
       }
-    })
-    .post('/v2/tasks/:taskId/resume', async (req, res) => {
+    });
+  (router as express.Router).post(
+    '/v2/tasks/:taskId/resume',
+    async (req, res) => {
       const { taskId } = req.params;
 
       const auditorEvent = await auditor?.createEvent({
@@ -900,8 +902,14 @@ export async function createRouter(
           ? credentials.principal.userEntityRef
           : undefined;
 
-        const resolvedBy = userEntityRef ?? req.body.resumedBy ?? 'unknown';
-        const payload = req.body.payload ?? {};
+        const body = req.body as {
+          resumedBy?: string;
+          payload?: { approved?: boolean; comment?: string };
+          secrets?: Record<string, string>;
+        };
+
+        const resolvedBy = userEntityRef ?? body.resumedBy ?? 'unknown';
+        const payload = body.payload ?? {};
         const comment = payload.comment ?? '';
         const approved = payload.approved !== false;
 
@@ -916,9 +924,7 @@ export async function createRouter(
           await (taskBroker as any).reject?.(taskId, rejectMessage);
 
           await auditorEvent?.success();
-          res
-            .status(200)
-            .json({ status: 'rejected', rejectedBy: resolvedBy, comment });
+          res.status(200).json({ rejected: true, rejectedBy: resolvedBy });
           return;
         }
 
@@ -956,7 +962,7 @@ export async function createRouter(
         });
 
         const secrets: InternalTaskSecrets = {
-          ...req.body.secrets,
+          ...(body.secrets ?? {}),
           backstageToken: token,
           __initiatorCredentials: JSON.stringify({
             ...credentials,
@@ -974,14 +980,13 @@ export async function createRouter(
 
         await auditorEvent?.success();
 
-        res
-          .status(200)
-          .json({ status: 'resumed', resumedBy: resolvedBy, comment });
+        res.status(200).json({ resumed: true, resumedBy: resolvedBy });
       } catch (err) {
         await auditorEvent?.fail({ error: err });
         throw err;
       }
-    });
+    },
+  );
   (router as express.Router).get(
     '/v2/tasks/:taskId/eventstream',
     async (req, res) => {
