@@ -384,6 +384,35 @@ export class ScaffolderClient implements ScaffolderApi {
   }
 
   /**
+   * {@inheritdoc ScaffolderApi.resumeTask}
+   */
+  async resumeTask(
+    taskId: string,
+    request?: { resumedBy?: string; payload?: Record<string, unknown> },
+    options?: ScaffolderRequestOptions,
+  ): Promise<{ status: string }> {
+    const baseUrl = await this.discoveryApi.getBaseUrl('scaffolder');
+    const response = await this.fetchApi.fetch(
+      `${baseUrl}/v2/tasks/${encodeURIComponent(taskId)}/resume`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options?.token && { Authorization: `Bearer ${options.token}` }),
+        },
+        body: JSON.stringify(request ?? {}),
+      },
+    );
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(
+        `Failed to resume task ${taskId}: ${response.statusText} - ${text}`,
+      );
+    }
+    return await response.json();
+  }
+
+  /**
    * {@inheritdoc ScaffolderApi.retry}
    */
   async autocomplete(

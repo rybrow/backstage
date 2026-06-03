@@ -292,6 +292,18 @@ export interface ScaffolderApi {
     options?: ScaffolderRequestOptions,
   ): Promise<{ id: string }>;
 
+  /**
+   * Resumes a task that is in 'waiting' status (gated workflow approval).
+   *
+   * @param taskId - the id of the task to resume
+   * @param options - resume payload including who approved
+   */
+  resumeTask?(
+    taskId: string,
+    request?: { resumedBy?: string; payload?: Record<string, unknown> },
+    options?: ScaffolderRequestOptions,
+  ): Promise<{ status: string }>;
+
   listTasks(
     request: {
       filterByOwnership: 'owned' | 'all';

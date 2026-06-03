@@ -462,10 +462,7 @@ export class DatabaseTaskStore implements TaskStore {
   }): Promise<void> {
     const { taskId, status, eventBody } = options;
 
-    let oldStatus: TaskStatus;
-    if (['failed', 'completed', 'cancelled'].includes(status)) {
-      oldStatus = 'processing';
-    } else {
+    if (!['failed', 'completed', 'cancelled'].includes(status)) {
       throw new Error(
         `Invalid status update of run '${taskId}' to status '${status}'`,
       );
@@ -531,16 +528,21 @@ export class DatabaseTaskStore implements TaskStore {
       if (!task) {
         throw new Error(`No task with taskId ${taskId} found`);
       }
-      if (task.status !== oldStatus) {
+
+      // Allow completion from 'processing' or 'waiting' status
+      const allowedSourceStatuses: TaskStatus[] = ['processing', 'waiting'];
+      if (!allowedSourceStatuses.includes(task.status as TaskStatus)) {
         throw new ConflictError(
           `Refusing to update status of run '${taskId}' to status '${status}' ` +
-            `as it is currently '${task.status}', expected '${oldStatus}'`,
+            `as it is currently '${
+              task.status
+            }', expected one of: ${allowedSourceStatuses.join(', ')}`,
         );
       }
 
       await updateTask({
         id: taskId,
-        status: oldStatus,
+        status: task.status as TaskStatus,
       });
     });
   }

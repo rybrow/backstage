@@ -62,13 +62,16 @@ export const TaskSteps = (props: TaskStepsProps) => {
             const isFailed = step.status === 'failed';
             const isActive = step.status === 'processing';
             const isSkipped = step.status === 'skipped';
-            const stepIconProps: Partial<StepIconProps & { skipped: boolean }> =
-              {
-                completed: isCompleted,
-                error: isFailed,
-                active: isActive,
-                skipped: isSkipped,
-              };
+            const isWaiting = step.status === 'waiting';
+            const stepIconProps: Partial<
+              StepIconProps & { skipped: boolean; waiting: boolean }
+            > = {
+              completed: isCompleted,
+              error: isFailed,
+              active: isActive,
+              skipped: isSkipped,
+              waiting: isWaiting,
+            };
 
             return (
               <MuiStep key={step.id}>

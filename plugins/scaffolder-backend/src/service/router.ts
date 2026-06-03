@@ -900,11 +900,33 @@ export async function createRouter(
           ? credentials.principal.userEntityRef
           : undefined;
 
-        // Store the approval/resume data in task state so the action can read it on resume
+        const resolvedBy = userEntityRef ?? req.body.resumedBy ?? 'unknown';
+        const payload = req.body.payload ?? {};
+        const comment = payload.comment ?? '';
+        const approved = payload.approved !== false;
+
+        if (!approved) {
+          // Rejection: emit a log with the comment and fail the task
+          const rejectMessage = comment
+            ? `Task rejected by ${resolvedBy}: ${comment}`
+            : `Task rejected by ${resolvedBy}`;
+
+          logger.info(rejectMessage);
+
+          await (taskBroker as any).reject?.(taskId, rejectMessage);
+
+          await auditorEvent?.success();
+          res
+            .status(200)
+            .json({ status: 'rejected', rejectedBy: resolvedBy, comment });
+          return;
+        }
+
+        // Approval path
         const approvalData = {
-          approvedBy: userEntityRef ?? req.body.resumedBy ?? 'unknown',
+          approvedBy: resolvedBy,
           approvedAt: new Date().toISOString(),
-          payload: req.body.payload ?? {},
+          payload,
         };
 
         // Find the checkpoint key for the waiting step's approval checkpoint
@@ -942,14 +964,19 @@ export async function createRouter(
           }),
         };
 
+        const approveMessage = comment
+          ? `Task approved by ${resolvedBy}: ${comment}`
+          : `Task approved by ${resolvedBy}`;
+
+        logger.info(approveMessage);
+
         await taskBroker.retry?.({ secrets, taskId });
 
         await auditorEvent?.success();
 
-        logger.info(`Task ${taskId} resumed by ${approvalData.approvedBy}`);
         res
           .status(200)
-          .json({ status: 'resumed', resumedBy: approvalData.approvedBy });
+          .json({ status: 'resumed', resumedBy: resolvedBy, comment });
       } catch (err) {
         await auditorEvent?.fail({ error: err });
         throw err;

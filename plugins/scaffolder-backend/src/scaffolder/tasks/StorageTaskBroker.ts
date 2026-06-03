@@ -528,6 +528,33 @@ export class StorageTaskBroker implements TaskBroker {
     });
   }
 
+  async reject(taskId: string, message: string) {
+    const { events } = await this.storage.listEvents({ taskId });
+    const currentStepId =
+      events.length > 0
+        ? events
+            .filter(({ body }) => body?.stepId)
+            .reduce((prev, curr) => (prev.id > curr.id ? prev : curr)).body
+            .stepId
+        : undefined;
+
+    // Emit the rejection message as a log event for traceability
+    await this.storage.emitLogEvent({
+      taskId,
+      body: {
+        message,
+        ...(currentStepId && { stepId: currentStepId, status: 'failed' }),
+      },
+    });
+
+    // Fail the task directly (completeTask now supports waiting → failed)
+    await this.storage.completeTask({
+      taskId,
+      status: 'failed',
+      eventBody: { message },
+    });
+  }
+
   async retry(options: {
     secrets?: TaskSecrets;
     taskId: string;

@@ -15,6 +15,7 @@
  */
 
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
+import { JsonValue } from '@backstage/types';
 
 /**
  * Creates a scaffolder action that pauses the workflow and waits for
@@ -72,6 +73,14 @@ export function createWaitForApprovalAction() {
                 'ISO timestamp of when the approval was granted (populated after resume).',
             })
             .optional(),
+        __backstage_suspend: z =>
+          z
+            .boolean({ description: 'Internal: signals task suspension.' })
+            .optional(),
+        __suspend_metadata: z =>
+          z.any().optional() as ReturnType<
+            typeof z.custom<JsonValue | undefined>
+          >,
       },
     },
     async handler(ctx) {
@@ -90,24 +99,28 @@ export function createWaitForApprovalAction() {
       }
 
       // Check if this task has already been resumed (checkpoint contains approval data)
-      const resumeData = await ctx.checkpoint({
+      const resumeData = (await ctx.checkpoint({
         key: 'approval',
         fn: async () => {
           // This function only runs on the first execution.
           // On resume, the checkpoint returns the stored value instead.
           // Return null to signal that we need to suspend.
-          return null;
+          return null as unknown as JsonValue;
         },
-      });
+      })) as { approvedBy?: string; approvedAt?: string } | null;
 
-      if (resumeData) {
+      if (
+        resumeData &&
+        typeof resumeData === 'object' &&
+        resumeData.approvedBy
+      ) {
         // Task was resumed — the approval data was stored by the resume endpoint
         ctx.logger.info(
-          `Approval received from ${resumeData.approvedBy ?? 'unknown'} at ${
+          `Approval received from ${resumeData.approvedBy} at ${
             resumeData.approvedAt ?? 'unknown'
           }`,
         );
-        ctx.output('approvedBy', resumeData.approvedBy ?? '');
+        ctx.output('approvedBy', resumeData.approvedBy);
         ctx.output('approvedAt', resumeData.approvedAt ?? '');
         return;
       }
@@ -120,7 +133,7 @@ export function createWaitForApprovalAction() {
         approvers: approvers ?? [],
         message: message ?? '',
         timeoutDays: timeoutDays ?? 7,
-      });
+      } as unknown as undefined);
     },
   });
 }
