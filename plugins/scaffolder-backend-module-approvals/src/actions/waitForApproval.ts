@@ -18,20 +18,43 @@ import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 import { JsonValue } from '@backstage/types';
 
 /**
+ * Options for the wait-for-approval action.
+ *
+ * @public
+ */
+export interface CreateWaitForApprovalActionOptions {
+  /**
+   * Whether the approval gate is active. When false, the step logs a warning
+   * and continues without pausing.
+   *
+   * Controlled by `scaffolder.EXPERIMENTAL_approvals.enabled` in app-config.
+   */
+  enabled?: boolean;
+}
+
+/**
  * Creates a scaffolder action that pauses the workflow and waits for
  * an external approval before continuing.
  *
  * When this action runs, the task will be suspended (status: 'waiting')
  * and won't continue until someone calls the resume endpoint.
  *
+ * If `scaffolder.EXPERIMENTAL_approvals.enabled` is not set to `true`,
+ * the step will log a warning and continue without pausing.
+ *
  * @public
  */
-export function createWaitForApprovalAction() {
+export function createWaitForApprovalAction(
+  options?: CreateWaitForApprovalActionOptions,
+) {
+  const isEnabled = options?.enabled ?? false;
+
   return createTemplateAction({
     id: 'scaffolder:wait:approval',
     description:
       'Pauses the workflow and waits for an external approval before continuing. ' +
-      'The task will be suspended until a user with the appropriate permissions resumes it.',
+      'The task will be suspended until a user with the appropriate permissions resumes it. ' +
+      'Requires scaffolder.EXPERIMENTAL_approvals.enabled to be set to true in app-config.',
     schema: {
       input: {
         approvers: z =>
@@ -85,6 +108,16 @@ export function createWaitForApprovalAction() {
     },
     async handler(ctx) {
       const { approvers, message, timeoutDays } = ctx.input;
+
+      // If the feature flag is not enabled, skip the approval gate
+      if (!isEnabled) {
+        ctx.logger.warn(
+          'Approval step skipped — approvals are only active with ' +
+            'scaffolder.EXPERIMENTAL_approvals.enabled set to true in app-config. ' +
+            'Continuing workflow without pausing.',
+        );
+        return;
+      }
 
       ctx.logger.info(
         `Workflow paused — waiting for approval${

@@ -53,7 +53,6 @@ import {
   createFilesystemReadDirAction,
   createFilesystemRenameAction,
   createWaitAction,
-  createWaitForApprovalAction,
 } from './scaffolder';
 import { createRouter } from './service/router';
 import { loggerToWinstonLogger } from './util/loggerToWinstonLogger';
@@ -211,7 +210,6 @@ export const scaffolderPlugin = createBackendPlugin({
           }),
           createDebugLogAction(),
           createWaitAction(),
-          createWaitForApprovalAction(),
           // todo(blam): maybe these should be a -catalog module?
           createCatalogRegisterAction({ catalog, integrations }),
           createFetchCatalogEntityAction({ catalog }),
